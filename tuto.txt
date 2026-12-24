@@ -1,0 +1,2 @@
+ pour executer le code : node --loader ts-node/esm src/index.ts
+                       : node dist/index.js

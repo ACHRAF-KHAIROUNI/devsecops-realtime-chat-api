@@ -1,0 +1,25 @@
+name: DevSecOps CI/CD
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  security-events: write
+
+jobs:
+  devsecops:
+    uses: ACHRAF-KHAIROUNI/devsecops-pipeline-template/.github/workflows/devsecops-reusable.yml@main
+    with:
+      enforce_gate: true
+      dockerfile_path: Dockerfile
+      docker_context: .
+      run_dast: true
+      app_port: "5001"
+      health_path: "/health"
