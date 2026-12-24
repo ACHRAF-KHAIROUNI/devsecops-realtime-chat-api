@@ -17,6 +17,45 @@ const escapeHtml = (unsafe: string): string =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
 
+const buildVerificationEmailHtml = (
+  recipientName: string,
+  verificationLink: string,
+  baseUrl: string
+): string => {
+  const safeName = escapeHtml(recipientName);
+  const safeLink = escapeHtml(verificationLink);
+  const safeBaseUrl = escapeHtml(baseUrl);
+  const currentYear = new Date().getFullYear();
+
+  return [
+    "<html>",
+    "<head>",
+    "<style>",
+    `body { background-image: url("${safeBaseUrl}/avatar.png"); background-repeat: no-repeat; background-size: cover; font-family: Arial, sans-serif; color: #333; margin: 0; padding: 0; }`,
+    ".container { background-color: rgba(255, 255, 255, 0.9); padding: 20px; max-width: 600px; margin: 40px auto; border-radius: 5px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }",
+    ".header { text-align: center; font-size: 24px; margin-bottom: 20px; font-weight: bold; }",
+    ".content { font-size: 16px; line-height: 1.5; }",
+    ".button { display: inline-block; margin-top: 20px; padding: 10px 20px; background-color: #007bff; color: #fff; text-decoration: none; border-radius: 4px; font-weight: bold; }",
+    ".footer { margin-top: 30px; font-size: 14px; text-align: center; color: #777; }",
+    "</style>",
+    "</head>",
+    "<body>",
+    '<div class="container">',
+    '<div class="header">Confirmation de votre adresse email</div>',
+    '<div class="content">',
+    `Bonjour ${safeName},<br/><br/>`,
+    "Pour activer votre compte sur <strong>ACHRAF &amp; IKRAM Chat App</strong>, veuillez confirmer votre adresse email en cliquant sur le bouton ci-dessous :<br/><br/>",
+    `<a href="${safeLink}" class="button">Confirmer mon email</a><br/><br/>`,
+    "Ce lien expirera dans 24 heures.<br/><br/>",
+    "Merci,<br/>L'équipe ACHRAF &amp; IKRAM",
+    "</div>",
+    `<div class="footer">ACHRAF &amp; IKRAM Chat App &copy; ${currentYear}</div>`,
+    "</div>",
+    "</body>",
+    "</html>",
+  ].join("\n");
+};
+
 export const signup = async (req: Request, res: Response): Promise<void> => {
   const { fullName, email, password } = req.body;
   try {
@@ -74,84 +113,16 @@ export const signup = async (req: Request, res: Response): Promise<void> => {
 
     // Construire le lien de vérification
     const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
-    const verificationLink = `${frontendUrl}/verify-email?token=${encodeURIComponent(verificationToken)}&email=${encodeURIComponent(email)}`;
-    const safeFullName = escapeHtml(fullName);
+    const verificationUrl = new URL("/verify-email", frontendUrl);
+    verificationUrl.searchParams.set("token", verificationToken);
+    verificationUrl.searchParams.set("email", email);
 
     const mailOptions = {
       from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
       to: email,
       subject: "Confirmation de votre adresse email - ACHRAF & IKRAM Chat App",
-      html: `
-    <html>
-      <head>
-        <style>
-          body {
-            background-image: url("${frontendUrl}/avatar.png");
-            background-repeat: no-repeat;
-            background-size: cover;
-            font-family: Arial, sans-serif;
-            color: #333;
-            margin: 0;
-            padding: 0;
-          }
-          .container {
-            background-color: rgba(255, 255, 255, 0.9);
-            padding: 20px;
-            max-width: 600px;
-            margin: 40px auto;
-            border-radius: 5px;
-            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
-          }
-          .header {
-            text-align: center;
-            font-size: 24px;
-            margin-bottom: 20px;
-            font-weight: bold;
-          }
-          .content {
-            font-size: 16px;
-            line-height: 1.5;
-          }
-          .button {
-            display: inline-block;
-            margin-top: 20px;
-            padding: 10px 20px;
-            background-color: #007bff;
-            color: #fff;
-            text-decoration: none;
-            border-radius: 4px;
-            font-weight: bold;
-          }
-          .footer {
-            margin-top: 30px;
-            font-size: 14px;
-            text-align: center;
-            color: #777;
-          }
-        </style>
-      </head>
-      <body>
-        <div class="container">
-          <div class="header">Confirmation de votre adresse email</div>
-          <div class="content">
-            Bonjour ${safeFullName},<br/><br/>
-            Pour activer votre compte sur <strong>ACHRAF & IKRAM Chat App</strong>, veuillez confirmer votre adresse email en cliquant sur le bouton ci-dessous :
-            <br/><br/>
-            <a href="${verificationLink}" class="button">Confirmer mon email</a>
-            <br/><br/>
-            Ce lien expirera dans 24 heures.
-            <br/><br/>
-            Merci,<br/>
-            L'équipe ACHRAF & IKRAM
-          </div>
-          <div class="footer">
-            ACHRAF & IKRAM Chat App &copy; ${new Date().getFullYear()}
-          </div>
-        </div>
-      </body>
-    </html>
-  `,
-};
+      html: buildVerificationEmailHtml(fullName, verificationUrl.toString(), frontendUrl),
+    };
 
     transporter.sendMail(mailOptions, (err: any, info: { response: any; }) => {
       if (err) {
