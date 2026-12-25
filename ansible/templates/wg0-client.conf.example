@@ -1,0 +1,12 @@
+# Configuration client WireGuard (à importer sur votre PC / mobile)
+# Remplacez les placeholders par vos vraies clés (ne JAMAIS commiter ce fichier rempli !)
+[Interface]
+PrivateKey = <CLE_PRIVEE_DU_CLIENT>
+Address = 10.8.0.2/32
+
+[Peer]
+PublicKey = <CLE_PUBLIQUE_DU_SERVEUR>
+Endpoint = vps-spain.khairouni.info:51820
+# Route uniquement le sous-réseau VPN (split-tunnel : n'impacte pas votre accès Internet)
+AllowedIPs = 10.8.0.0/24
+PersistentKeepalive = 25

@@ -1,0 +1,49 @@
+---
+# Domaine et dépôt applicatif
+app_name: devsecops-realtime-chat-api
+app_domain: vps-spain.khairouni.info
+app_repo_url: "https://github.com/ACHRAF-KHAIROUNI/devsecops-realtime-chat-api.git"
+app_repo_branch: main
+app_dir: "/opt/{{ app_name }}"
+
+# Ports de l'application (vérifiés dans Dockerfile et docker-compose.yml)
+app_http_port: 80
+app_internal_port: 5001
+
+# Image Docker : laisser true pour builder depuis le repo cloné,
+# ou false pour tirer directement l'image signée depuis GHCR
+app_build_from_source: true
+app_docker_image: "ghcr.io/achraf-khairouni/devsecops-realtime-chat-api:latest"
+
+# Swap recommandé sur VM Azure 1 Go RAM (idempotent)
+create_swap: true
+swap_size_mb: 2048
+
+# Supervision (Grafana / Prometheus / Node Exporter)
+# Par défaut, Grafana écoute UNIQUEMENT sur 127.0.0.1 (accès via tunnel SSH).
+# Passez à "10.8.0.1" une fois WireGuard activé (wireguard_enabled: true).
+grafana_bind_ip: "127.0.0.1"
+grafana_port: 3000
+grafana_admin_user: "admin"
+prometheus_retention_time: "7d"
+prometheus_retention_size: "512MB"
+
+# Pare-feu UFW
+ssh_port: 22
+wireguard_port: 51820
+enable_https_port: true
+
+# WireGuard VPN (désactivé tant que les clés ne sont pas configurées dans Vault)
+wireguard_enabled: false
+wireguard_interface: wg0
+wireguard_subnet: "10.8.0.0/24"
+wireguard_server_ip: "10.8.0.1/24"
+wireguard_client_ip: "10.8.0.2/32"
+wireguard_server_private_key: ""
+wireguard_client_public_key: ""
+
+# Limites mémoire (adaptées à 1 Go RAM + swap et confortables sur 4 Go RAM)
+app_memory_limit: "384M"
+prometheus_memory_limit: "256M"
+grafana_memory_limit: "256M"
+node_exporter_memory_limit: "64M"

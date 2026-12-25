@@ -1,0 +1,12 @@
+# Configuration serveur WireGuard (/etc/wireguard/{{ wireguard_interface }}.conf)
+# Les clés privées proviennent d'Ansible Vault (jamais en clair dans Git).
+[Interface]
+Address = {{ wireguard_server_ip }}
+ListenPort = {{ wireguard_port }}
+PrivateKey = {{ wireguard_server_private_key }}
+SaveConfig = false
+
+[Peer]
+# Poste administrateur (accès privé à Grafana sur http://10.8.0.1:{{ grafana_port }})
+PublicKey = {{ wireguard_client_public_key }}
+AllowedIPs = {{ wireguard_client_ip }}

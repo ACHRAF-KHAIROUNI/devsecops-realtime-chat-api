@@ -1,0 +1,165 @@
+services:
+  {{ app_name }}:
+{% if app_build_from_source %}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: {{ app_name }}:latest
+{% else %}
+    image: {{ app_docker_image }}
+{% endif %}
+    container_name: {{ app_name }}
+    restart: unless-stopped
+{% if not (enable_https_port | bool) %}
+    ports:
+      - "{{ app_http_port }}:{{ app_internal_port }}"
+{% endif %}
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: "{{ app_internal_port }}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:{{ app_internal_port }}/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - app_net
+    deploy:
+      resources:
+        limits:
+          memory: {{ app_memory_limit }}
+
+  # =========================================================================
+  # REVERSE PROXY HTTPS — Caddy avec certificat Let's Encrypt automatique
+  # =========================================================================
+{% if enable_https_port | bool %}
+  caddy:
+    image: caddy:2-alpine
+    container_name: caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    command: caddy reverse-proxy --from {{ app_domain }} --to {{ app_name }}:{{ app_internal_port }}
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - app_net
+    depends_on:
+      - {{ app_name }}
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+{% endif %}
+
+  # =========================================================================
+  # STACK DE SUPERVISION LÉGÈRE (JAMAIS EXPOSÉE PUBLIQUEMENT SUR INTERNET)
+  # =========================================================================
+  node-exporter:
+    image: prom/node-exporter:v1.9.0
+    container_name: node-exporter
+    restart: unless-stopped
+    command:
+      - "--path.procfs=/host/proc"
+      - "--path.sysfs=/host/sys"
+      - "--path.rootfs=/rootfs"
+      - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Aucun port publié sur l'hôte : accessible uniquement via le réseau Docker interne
+    networks:
+      - monitoring_net
+    deploy:
+      resources:
+        limits:
+          memory: {{ node_exporter_memory_limit }}
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    container_name: prometheus
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time={{ prometheus_retention_time }}"
+      - "--storage.tsdb.retention.size={{ prometheus_retention_size }}"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Aucun port public : accessible uniquement en interne par Grafana (ou via tunnel SSH si besoin)
+    networks:
+      - monitoring_net
+    depends_on:
+      - node-exporter
+    deploy:
+      resources:
+        limits:
+          memory: {{ prometheus_memory_limit }}
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    container_name: grafana
+    restart: unless-stopped
+    ports:
+      # Écoute UNIQUEMENT en local (127.0.0.1) ou sur le VPN WireGuard (10.8.0.1)
+      - "{{ grafana_bind_ip }}:{{ grafana_port }}:3000"
+    env_file:
+      - .env.monitoring
+    environment:
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SECURITY_COOKIE_SECURE: "false"
+      GF_SERVER_ROOT_URL: "http://{{ grafana_bind_ip }}:{{ grafana_port }}"
+    volumes:
+      - grafana_data:/var/lib/grafana
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - monitoring_net
+    depends_on:
+      - prometheus
+    deploy:
+      resources:
+        limits:
+          memory: {{ grafana_memory_limit }}
+
+networks:
+  app_net:
+    driver: bridge
+  monitoring_net:
+    driver: bridge
+
+volumes:
+  prometheus_data:
+  grafana_data:
+{% if enable_https_port | bool %}
+  caddy_data:
+  caddy_config:
+{% endif %}

@@ -9,6 +9,12 @@ node_modules/
 .env.*
 !.env.example
 
+# Ansible secrets & WireGuard private keys
+ansible/group_vars/vault.yml
+ansible/.vault_pass
+*.key
+wg0.conf
+
 # Security reports & logs
 *.sarif
 *.log

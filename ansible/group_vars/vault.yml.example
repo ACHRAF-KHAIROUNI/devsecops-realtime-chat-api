@@ -1,0 +1,13 @@
+---
+# Copier ce fichier vers ansible/group_vars/vault.yml puis le chiffrer avec :
+#   ansible-vault encrypt ansible/group_vars/vault.yml
+# NE JAMAIS commiter ansible/group_vars/vault.yml en clair !
+
+# Mot de passe administrateur Grafana (obligatoire, jamais en dur dans Git)
+# Remplir avec un mot de passe fort (>= 8 caractères) avant d'exécuter ansible-vault encrypt
+vault_grafana_admin_password: ""
+
+# Clés WireGuard (à remplir uniquement si wireguard_enabled: true)
+# Générer sur votre poste ou le serveur avec : wg genkey | tee private.key | wg pubkey > public.key
+wireguard_server_private_key: ""
+wireguard_client_public_key: ""

@@ -10,6 +10,7 @@ zap-reports
 sbom.cdx.json
 tuto.txt
 README.md
+ansible
 docker-compose.yml
 Dockerfile
 .dockerignore

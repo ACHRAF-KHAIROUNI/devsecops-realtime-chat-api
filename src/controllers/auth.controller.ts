@@ -102,14 +102,24 @@ export const signup = async (req: Request, res: Response): Promise<void> => {
     });
     await pendingUser.save();
 
-    // Configurer nodemailer pour envoyer l'email de vérification
-    const transporter = nodemailer.createTransport({
-      service: "gmail",
-      auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASS,
-      },
-    });
+    // Configurer nodemailer (SMTP personnalisé si SMTP_HOST est défini, sinon Gmail)
+    const transporter = process.env.SMTP_HOST
+      ? nodemailer.createTransport({
+          host: process.env.SMTP_HOST,
+          port: Number(process.env.SMTP_PORT || 587),
+          secure: process.env.SMTP_SECURE === "true",
+          auth: {
+            user: process.env.EMAIL_USER,
+            pass: process.env.EMAIL_PASS,
+          },
+        })
+      : nodemailer.createTransport({
+          service: "gmail",
+          auth: {
+            user: process.env.EMAIL_USER,
+            pass: process.env.EMAIL_PASS,
+          },
+        });
 
     // Construire le lien de vérification
     const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";

@@ -1,0 +1,317 @@
+---
+- name: Déployer devsecops-realtime-chat-api + Supervision + UFW + WireGuard sur Ubuntu
+  hosts: app_servers
+  become: true
+
+  pre_tasks:
+    - name: Charger les secrets Ansible Vault s'ils existent
+      ansible.builtin.include_vars:
+        file: group_vars/vault.yml
+      when: lookup('ansible.builtin.first_found', files=['group_vars/vault.yml'], errors='ignore') is not none
+
+    - name: Vérifier que le mot de passe Grafana est défini (via Vault ou -e)
+      ansible.builtin.assert:
+        that:
+          - vault_grafana_admin_password is defined
+          - vault_grafana_admin_password | length >= 8
+          - vault_grafana_admin_password != "CHANGE_ME_STRONG_GRAFANA_PASSWORD"
+        fail_msg: >-
+          Définissez un mot de passe fort pour Grafana (minimum 8 caractères) dans
+          ansible/group_vars/vault.yml (chiffré via ansible-vault) ou passez-le en variable
+          d'environnement : -e "vault_grafana_admin_password=$GRAFANA_PASS"
+      no_log: true
+
+    - name: Vérifier la cohérence WireGuard si grafana_bind_ip est 10.8.0.1
+      ansible.builtin.assert:
+        that:
+          - not (grafana_bind_ip == "10.8.0.1" and not (wireguard_enabled | bool))
+        fail_msg: >-
+          grafana_bind_ip est défini sur 10.8.0.1 mais wireguard_enabled est false.
+          Activez wireguard_enabled: true ou gardez grafana_bind_ip: "127.0.0.1".
+
+  tasks:
+    # =========================================================================
+    # 1. SWAP (RECOMMANDÉ POUR VM AZURE 1 Go RAM)
+    # =========================================================================
+    - name: Vérifier l'existence du fichier swap
+      ansible.builtin.stat:
+        path: /swapfile
+      register: swapfile_stat
+      when: create_swap | bool
+
+    - name: Créer et activer le fichier swap (2 Go par défaut)
+      ansible.builtin.shell: |
+        fallocate -l {{ swap_size_mb }}M /swapfile
+        chmod 600 /swapfile
+        mkswap /swapfile
+        swapon /swapfile
+      args:
+        creates: /swapfile
+      when:
+        - create_swap | bool
+        - not swapfile_stat.stat.exists
+
+    - name: Rendre le swap persistant dans /etc/fstab
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        line: "/swapfile none swap sw 0 0"
+        state: present
+      when: create_swap | bool
+
+    # =========================================================================
+    # 2. PRÉREQUIS SYSTÈME
+    # =========================================================================
+    - name: Mettre à jour le cache APT et installer les prérequis
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - gnupg
+          - git
+          - ufw
+          - wireguard
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    # =========================================================================
+    # 3. INSTALLATION DE DOCKER & DOCKER COMPOSE V2 (IDEMPOTENT)
+    # =========================================================================
+    - name: Créer le répertoire /etc/apt/keyrings
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Télécharger la clé GPG officielle de Docker
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        mode: "0644"
+
+    - name: Déterminer l'architecture APT (amd64 / arm64)
+      ansible.builtin.set_fact:
+        docker_apt_arch: "{{ 'amd64' if ansible_architecture == 'x86_64' else ('arm64' if ansible_architecture == 'aarch64' else ansible_architecture) }}"
+
+    - name: Ajouter le dépôt APT officiel de Docker
+      ansible.builtin.apt_repository:
+        repo: "deb [arch={{ docker_apt_arch }} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
+        filename: docker
+        state: present
+
+    - name: Installer Docker Engine et le plugin Docker Compose v2
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        state: present
+        update_cache: true
+
+    - name: Démarrer et activer le service Docker
+      ansible.builtin.systemd:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Ajouter l'utilisateur SSH au groupe docker
+      ansible.builtin.user:
+        name: "{{ ansible_user }}"
+        groups: docker
+        append: true
+
+    # =========================================================================
+    # 4. PARE-FEU UFW (SSH + WIREGUARD + HTTP UNIQUEMENT)
+    # =========================================================================
+    - name: Autoriser SSH (toujours AVANT d'activer UFW pour éviter le blocage)
+      community.general.ufw:
+        rule: allow
+        port: "{{ ssh_port | string }}"
+        proto: tcp
+        comment: "SSH access"
+
+    - name: Autoriser WireGuard (51820/udp)
+      community.general.ufw:
+        rule: allow
+        port: "{{ wireguard_port | string }}"
+        proto: udp
+        comment: "WireGuard VPN"
+
+    - name: Autoriser le port HTTP de l'application ({{ app_http_port }}/tcp)
+      community.general.ufw:
+        rule: allow
+        port: "{{ app_http_port | string }}"
+        proto: tcp
+        comment: "App HTTP"
+
+    - name: Autoriser HTTPS (443/tcp) si activé ultérieurement avec Caddy
+      community.general.ufw:
+        rule: allow
+        port: "443"
+        proto: tcp
+        comment: "App HTTPS (Caddy)"
+      when: enable_https_port | bool
+
+    - name: Autoriser Grafana uniquement via l'interface VPN WireGuard ({{ wireguard_interface }})
+      community.general.ufw:
+        rule: allow
+        interface: "{{ wireguard_interface }}"
+        direction: in
+        from_ip: "{{ wireguard_subnet }}"
+        port: "{{ grafana_port | string }}"
+        proto: tcp
+        comment: "Grafana via WireGuard only"
+      when: wireguard_enabled | bool
+
+    - name: Bloquer tout autre trafic entrant et activer UFW
+      community.general.ufw:
+        state: enabled
+        direction: incoming
+        policy: deny
+
+    # =========================================================================
+    # 5. CONFIGURATION WIREGUARD (OPTIONNELLE / ACTIVÉE VIA VAULT)
+    # =========================================================================
+    - name: Déployer /etc/wireguard/{{ wireguard_interface }}.conf
+      ansible.builtin.template:
+        src: templates/wg0-server.conf.j2
+        dest: "/etc/wireguard/{{ wireguard_interface }}.conf"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      notify: Restart WireGuard
+      when:
+        - wireguard_enabled | bool
+        - wireguard_server_private_key | length > 0
+        - wireguard_client_public_key | length > 0
+
+    - name: Activer et démarrer l'interface WireGuard ({{ wireguard_interface }})
+      ansible.builtin.systemd:
+        name: "wg-quick@{{ wireguard_interface }}"
+        state: started
+        enabled: true
+      when:
+        - wireguard_enabled | bool
+        - wireguard_server_private_key | length > 0
+        - wireguard_client_public_key | length > 0
+
+    # =========================================================================
+    # 6. CLONAGE / MISE À JOUR DU PROJET & DÉPLOIEMENT DOCKER COMPOSE
+    # =========================================================================
+    - name: Cloner ou mettre à jour le dépôt {{ app_name }}
+      ansible.builtin.git:
+        repo: "{{ app_repo_url }}"
+        dest: "{{ app_dir }}"
+        version: "{{ app_repo_branch }}"
+        update: true
+        force: false
+
+    - name: Vérifier la présence du fichier .env applicatif sur le serveur
+      ansible.builtin.stat:
+        path: "{{ app_dir }}/.env"
+      register: app_env_stat
+
+    - name: Vérifier si un fichier /tmp/.env a été transféré pour le premier déploiement
+      ansible.builtin.stat:
+        path: /tmp/.env
+      register: tmp_env_stat
+      when: not app_env_stat.stat.exists
+
+    - name: Installer /tmp/.env vers {{ app_dir }}/.env (premier déploiement)
+      ansible.builtin.copy:
+        src: /tmp/.env
+        dest: "{{ app_dir }}/.env"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0600"
+      when:
+        - not app_env_stat.stat.exists
+        - tmp_env_stat.stat.exists | default(false)
+
+    - name: Supprimer le fichier temporaire /tmp/.env
+      ansible.builtin.file:
+        path: /tmp/.env
+        state: absent
+      when:
+        - not app_env_stat.stat.exists
+        - tmp_env_stat.stat.exists | default(false)
+
+    - name: Re-vérifier la présence du fichier {{ app_dir }}/.env
+      ansible.builtin.stat:
+        path: "{{ app_dir }}/.env"
+      register: app_env_final_stat
+
+    - name: Arrêter si {{ app_dir }}/.env est absent
+      ansible.builtin.fail:
+        msg: >-
+          Le fichier {{ app_dir }}/.env est manquant sur le serveur !
+          Copiez votre fichier .env local hors Git avant de relancer le playbook :
+          scp .env {{ ansible_user }}@{{ app_domain }}:/tmp/.env
+      when: not app_env_final_stat.stat.exists
+
+    - name: Sécuriser les permissions de {{ app_dir }}/.env
+      ansible.builtin.file:
+        path: "{{ app_dir }}/.env"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Créer le répertoire de configuration Prometheus
+      ansible.builtin.file:
+        path: "{{ app_dir }}/monitoring"
+        state: directory
+        mode: "0755"
+
+    - name: Déployer la configuration Prometheus (monitoring/prometheus.yml)
+      ansible.builtin.template:
+        src: templates/prometheus.yml.j2
+        dest: "{{ app_dir }}/monitoring/prometheus.yml"
+        mode: "0644"
+      notify: Reload Prometheus
+
+    - name: Générer le fichier .env.monitoring pour Grafana (hors Git)
+      ansible.builtin.copy:
+        dest: "{{ app_dir }}/.env.monitoring"
+        mode: "0600"
+        content: |
+          GF_SECURITY_ADMIN_USER={{ grafana_admin_user }}
+          GF_SECURITY_ADMIN_PASSWORD={{ vault_grafana_admin_password }}
+      no_log: true
+
+    - name: Déployer docker-compose.prod.yml (app + supervision)
+      ansible.builtin.template:
+        src: templates/docker-compose.yml.j2
+        dest: "{{ app_dir }}/docker-compose.prod.yml"
+        mode: "0644"
+
+    - name: Démarrer / mettre à jour la stack via Docker Compose v2
+      ansible.builtin.command:
+        cmd: "docker compose -f docker-compose.prod.yml up -d {{ '--build' if app_build_from_source else '--pull always' }} --remove-orphans"
+        chdir: "{{ app_dir }}"
+      register: compose_up
+      changed_when: "'Started' in compose_up.stderr or 'Recreated' in compose_up.stderr or 'Created' in compose_up.stderr"
+
+    - name: Vérifier que l'application répond 200 OK sur /health
+      ansible.builtin.command:
+        cmd: "docker exec {{ app_name }} wget -qO- http://127.0.0.1:{{ app_internal_port }}/health"
+      register: health_check
+      retries: 15
+      delay: 3
+      until: health_check.rc == 0
+      changed_when: false
+
+  handlers:
+    - name: Restart WireGuard
+      ansible.builtin.systemd:
+        name: "wg-quick@{{ wireguard_interface }}"
+        state: restarted
+
+    - name: Reload Prometheus
+      ansible.builtin.command:
+        cmd: docker compose -f docker-compose.prod.yml restart prometheus
+        chdir: "{{ app_dir }}"
+      changed_when: true
