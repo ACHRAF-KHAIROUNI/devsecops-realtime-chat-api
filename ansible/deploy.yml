@@ -260,11 +260,16 @@
         group: root
         mode: "0600"
 
-    - name: Créer le répertoire de configuration Prometheus
+    - name: Créer les répertoires de configuration Prometheus et Grafana
       ansible.builtin.file:
-        path: "{{ app_dir }}/monitoring"
+        path: "{{ item }}"
         state: directory
         mode: "0755"
+      loop:
+        - "{{ app_dir }}/monitoring"
+        - "{{ app_dir }}/monitoring/grafana/provisioning/datasources"
+        - "{{ app_dir }}/monitoring/grafana/provisioning/dashboards"
+        - "{{ app_dir }}/monitoring/grafana/dashboards"
 
     - name: Déployer la configuration Prometheus (monitoring/prometheus.yml)
       ansible.builtin.template:
@@ -272,6 +277,30 @@
         dest: "{{ app_dir }}/monitoring/prometheus.yml"
         mode: "0644"
       notify: Reload Prometheus
+
+    - name: Provisionner la datasource Prometheus dans Grafana
+      ansible.builtin.template:
+        src: templates/grafana-datasource.yml.j2
+        dest: "{{ app_dir }}/monitoring/grafana/provisioning/datasources/prometheus.yml"
+        mode: "0644"
+      notify: Restart Grafana
+
+    - name: Provisionner le fournisseur de dashboards dans Grafana
+      ansible.builtin.template:
+        src: templates/grafana-dashboards.yml.j2
+        dest: "{{ app_dir }}/monitoring/grafana/provisioning/dashboards/dashboards.yml"
+        mode: "0644"
+      notify: Restart Grafana
+
+    - name: Déployer les dashboards Grafana (Serveur VPS + Application)
+      ansible.builtin.copy:
+        src: "files/dashboards/{{ item }}"
+        dest: "{{ app_dir }}/monitoring/grafana/dashboards/{{ item }}"
+        mode: "0644"
+      loop:
+        - server-overview.json
+        - app-overview.json
+      notify: Restart Grafana
 
     - name: Générer le fichier .env.monitoring pour Grafana (hors Git)
       ansible.builtin.copy:
@@ -313,5 +342,11 @@
     - name: Reload Prometheus
       ansible.builtin.command:
         cmd: docker compose -f docker-compose.prod.yml restart prometheus
+        chdir: "{{ app_dir }}"
+      changed_when: true
+
+    - name: Restart Grafana
+      ansible.builtin.command:
+        cmd: docker compose -f docker-compose.prod.yml restart grafana
         chdir: "{{ app_dir }}"
       changed_when: true

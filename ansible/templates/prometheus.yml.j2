@@ -12,3 +12,9 @@ scrape_configs:
       - targets: ["node-exporter:9100"]
         labels:
           instance: "{{ app_domain }}"
+
+  - job_name: "{{ app_name }}"
+    static_configs:
+      - targets: ["{{ app_name }}:9091"]
+        labels:
+          instance: "{{ app_domain }}"

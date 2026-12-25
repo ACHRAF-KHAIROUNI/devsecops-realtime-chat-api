@@ -34,6 +34,7 @@ services:
       start_period: 10s
     networks:
       - app_net
+      - monitoring_net
     deploy:
       resources:
         limits:
@@ -137,6 +138,9 @@ services:
       GF_SERVER_ROOT_URL: "http://{{ grafana_bind_ip }}:{{ grafana_port }}"
     volumes:
       - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
     security_opt:
       - no-new-privileges:true
     cap_drop:

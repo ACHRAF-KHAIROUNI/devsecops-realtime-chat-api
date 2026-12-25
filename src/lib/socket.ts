@@ -2,6 +2,7 @@ import { Server } from "socket.io";
 import http from "http";
 import express from "express";
 import dotenv from "dotenv";
+import { socketConnectedClients } from "./metrics.js";
 
 dotenv.config();
 
@@ -28,6 +29,7 @@ export function getReceiverSocketId(userId: string): string | undefined {
 
 io.on("connection", (socket) => {
   console.log("A user connected", socket.id);
+  socketConnectedClients.inc();
 
   const userId = socket.handshake.query.userId;
   if (userId && typeof userId === "string") {
@@ -52,6 +54,7 @@ io.on("connection", (socket) => {
 
   socket.on("disconnect", () => {
     console.log("A user disconnected", socket.id);
+    socketConnectedClients.dec();
     if (userId && typeof userId === "string") {
       delete userSocketMap[userId];
     }
